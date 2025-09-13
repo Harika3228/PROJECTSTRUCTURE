@@ -1,0 +1,276 @@
+PROJECT STRUCTURE (Recommended)
+resume-analyzer/
+│
+├── backend/
+│   ├── app/
+│   │   ├── main.py
+│   │   ├── models.py
+│   │   ├── schemas.py
+│   │   ├── database.py
+│   │   ├── resume_parser.py
+│   │   ├── gemini_analyzer.py
+│   │   └── crud.py
+│   └── requirements.txt
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── components/
+│   │   │   ├── UploadTab.jsx
+│   │   │   ├── HistoryTab.jsx
+│   │   │   └── ResumeDetailsModal.jsx
+│   │   ├── api/
+│   │   │   └── api.js
+│   └── package.json
+│
+├── sample_data/
+│   └── sample_resume_1.pdf
+│
+├── screenshots/
+│   └── upload_view.png
+│   └── history_view.png
+│
+└── README.md
+
+🧠 BACKEND IMPLEMENTATION (FastAPI)
+✅ models.py
+from sqlalchemy import Column, Integer, String, Text, DateTime
+from sqlalchemy.ext.declarative import declarative_base
+from datetime import datetime
+
+Base = declarative_base()
+
+class Resume(Base):
+    __tablename__ = "resumes"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    email = Column(String)
+    phone = Column(String)
+    filename = Column(String)
+    core_skills = Column(Text)
+    soft_skills = Column(Text)
+    work_experience = Column(Text)
+    education = Column(Text)
+    certifications = Column(Text)
+    projects = Column(Text)
+    resume_rating = Column(Integer)
+    improvement_areas = Column(Text)
+    upskill_suggestions = Column(Text)
+    summary = Column(Text)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+
+✅ resume_parser.py
+
+Use PyMuPDF or pdfminer.six + spaCy/regex.
+
+import fitz  # PyMuPDF
+import re
+from typing import Dict
+
+def extract_text_from_pdf(file_path: str) -> str:
+    doc = fitz.open(file_path)
+    return "\n".join(page.get_text() for page in doc)
+
+def extract_contact_info(text: str) -> Dict[str, str]:
+    email = re.search(r'[\w\.-]+@[\w\.-]+', text)
+    phone = re.search(r'(\+?\d{10,15})', text)
+    return {
+        "email": email.group(0) if email else "",
+        "phone": phone.group(0) if phone else ""
+    }
+
+def extract_skills(text: str, skill_list) -> list:
+    skills = []
+    for skill in skill_list:
+        if re.search(rf'\b{skill}\b', text, re.I):
+            skills.append(skill)
+    return skills
+
+✅ gemini_analyzer.py
+from langchain.llms import GooglePalm
+from langchain.prompts import PromptTemplate
+from langchain.chains import LLMChain
+
+llm = GooglePalm(google_api_key="YOUR_API_KEY")
+
+prompt = PromptTemplate(
+    input_variables=["resume_text"],
+    template="""
+    Analyze the resume and provide the following:
+    - Summary of the resume
+    - Resume rating out of 10
+    - Areas of improvement
+    - Relevant skills to upskill (specific and contextual)
+    Resume Text:
+    {resume_text}
+    """
+)
+
+chain = LLMChain(llm=llm, prompt=prompt)
+
+def analyze_resume_with_gemini(resume_text: str) -> dict:
+    result = chain.run(resume_text)
+    # Parse LLM output (use JSON output format in prompt for better results)
+    return parse_output(result)
+
+def parse_output(output: str) -> dict:
+    # Simple parsing or force LLM to output JSON
+    return {
+        "resume_rating": 7,
+        "improvement_areas": "...",
+        "upskill_suggestions": "...",
+        "summary": "..."
+    }
+
+✅ main.py – FastAPI Endpoints
+from fastapi import FastAPI, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from app import database, resume_parser, gemini_analyzer, crud
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.post("/upload_resume/")
+async def upload_resume(file: UploadFile = File(...)):
+    file_path = f"temp/{file.filename}"
+    with open(file_path, "wb") as f:
+        f.write(await file.read())
+    
+    text = resume_parser.extract_text_from_pdf(file_path)
+    contact = resume_parser.extract_contact_info(text)
+    skills = resume_parser.extract_skills(text, skill_list=["python", "react", "java", "sql"])
+    
+    llm_analysis = gemini_analyzer.analyze_resume_with_gemini(text)
+    
+    # Save to DB
+    resume_id = crud.save_resume(
+        name="Extracted or from file",
+        email=contact["email"],
+        phone=contact["phone"],
+        core_skills=skills,
+        # ... other fields
+    )
+    
+    return {
+        "id": resume_id,
+        "name": "...",
+        "email": contact["email"],
+        "core_skills": skills,
+        **llm_analysis
+    }
+
+@app.get("/resumes/")
+def list_resumes():
+    return crud.get_all_resumes()
+
+@app.get("/resume/{resume_id}")
+def get_resume(resume_id: int):
+    return crud.get_resume(resume_id)
+
+💻 FRONTEND IMPLEMENTATION (React)
+
+Use Material UI or TailwindCSS for minimal design.
+
+✅ UploadTab.jsx
+function UploadTab() {
+  const [file, setFile] = useState(null);
+  const [response, setResponse] = useState(null);
+
+  const uploadResume = async () => {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const res = await fetch("http://localhost:8000/upload_resume/", {
+      method: "POST",
+      body: formData,
+    });
+
+    const data = await res.json();
+    setResponse(data);
+  };
+
+  return (
+    <div>
+      <input type="file" onChange={(e) => setFile(e.target.files[0])} />
+      <button onClick={uploadResume}>Upload</button>
+
+      {response && (
+        <div className="resume-output">
+          <h2>{response.name}</h2>
+          <p>Email: {response.email}</p>
+          <p>Skills: {response.core_skills.join(", ")}</p>
+          <p>Resume Rating: {response.resume_rating}/10</p>
+          <p>Improvement Areas: {response.improvement_areas}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+✅ HistoryTab.jsx
+function HistoryTab() {
+  const [resumes, setResumes] = useState([]);
+  const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    fetch("http://localhost:8000/resumes/")
+      .then((res) => res.json())
+      .then(setResumes);
+  }, []);
+
+  return (
+    <div>
+      <table>
+        <thead>
+          <tr><th>Name</th><th>Email</th><th>Phone</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          {resumes.map((r) => (
+            <tr key={r.id}>
+              <td>{r.name}</td>
+              <td>{r.email}</td>
+              <td>{r.phone}</td>
+              <td><button onClick={() => setSelected(r.id)}>Details</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {selected && <ResumeDetailsModal id={selected} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}
+
+✅ ResumeDetailsModal.jsx
+function ResumeDetailsModal({ id, onClose }) {
+  const [resume, setResume] = useState(null);
+
+  useEffect(() => {
+    fetch(`http://localhost:8000/resume/${id}`)
+      .then((res) => res.json())
+      .then(setResume);
+  }, [id]);
+
+  if (!resume) return null;
+
+  return (
+    <div className="modal">
+      <h2>{resume.name}</h2>
+      <p>Email: {resume.email}</p>
+      <p>Phone: {resume.phone}</p>
+      <p>Skills: {resume.core_skills}</p>
+      <p>Rating: {resume.resume_rating}</p>
+      <p>Suggestions: {resume.upskill_suggestions}</p>
+      <button onClick={onClose}>Close</button>
+    </div>
+  );
+}
+
